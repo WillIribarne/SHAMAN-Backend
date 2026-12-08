@@ -22,8 +22,8 @@ Hay una sola colección `Usuario` con tres tipos (todos inician sesión por el m
 
 | Tipo | Qué representa | Qué puede hacer |
 |---|---|---|
-| `jugador` | Una persona que juega | Crear equipos y partidos, unirse y bajarse de partidos, ver su historial |
-| `lugar` | Una cancha o predio | Aprobar o rechazar los partidos que se crean en su cancha |
+| `jugador` | Una persona que juega | Crear equipos y partidos, unirse y bajarse de partidos, ver su historial. **Es el único tipo que puede crear partidos/equipos y anotarse** |
+| `lugar` | Una cancha o predio | Aprobar o rechazar los partidos que se crean en **su** cancha (no los de otra) |
 | `admin` | Administrador del sistema | Ver todos los usuarios y dar de baja usuarios, equipos, partidos y mensajes. **No cuenta como jugador** |
 
 > Las bajas son siempre **lógicas**: nunca se borra un documento, se le cambia el `estado` a `eliminado`.
@@ -147,7 +147,18 @@ Modo normal (el que se usa en producción):
 npm start
 ```
 
-**6. Verificar que funciona**
+**6. (Opcional) Crear el primer admin**
+
+El registro público no permite crear admins (por seguridad). El primero se crea con un script que se conecta a la misma base del `.env`:
+
+```bash
+npm run crear-admin -- <username> <mail> <password>
+# ejemplo: npm run crear-admin -- admin admin@shaman.com unaClaveSegura123
+```
+
+Después se inicia sesión con ese usuario por el login normal.
+
+**7. Verificar que funciona**
 
 En la consola tendrían que aparecer estos mensajes:
 
@@ -184,6 +195,7 @@ Petición HTTP → routes → middlewares → controllers → services → model
 | `src/services/` | Lógica de negocio y reglas de cada caso de uso |
 | `src/models/` | Schemas de Mongoose: `Usuario` (con discriminators Jugador/Lugar/Admin), `Partido`, `Equipo` y `Mensajeria` |
 | `src/utils/` | Funciones reutilizables: creación y respuesta de errores, controller y service genéricos |
+| `scripts/` | `crearAdmin.js`: crea el primer usuario admin (`npm run crear-admin`) |
 | `postman/` | Colección de Postman con todos los endpoints |
 | `.env` | Variables de entorno (no se sube al repositorio) |
 
@@ -221,7 +233,9 @@ postman/SHAMAN-API.postman_collection.json
 Authorization: Bearer <token>
 ```
 
-El token se obtiene con `POST /api/usuarios/login` y dura **24 horas**.
+El token se obtiene con `POST /api/usuarios/login` y dura **24 horas**. En cada petición se verifica además que la cuenta siga activa: si un admin da de baja a un usuario, su token deja de funcionar en el acto (`401`).
+
+Códigos de error usados: `400` datos inválidos · `401` sin token, token inválido o cuenta dada de baja · `403` sin permiso · `404` no existe (o fue dado de baja) · `409` duplicado, o conflicto al anotarse (el cupo se llenó en ese instante).
 
 ### 👤 Usuarios — `/api/usuarios`
 
@@ -256,18 +270,20 @@ Para registrar un lugar, se usa `"tipo": "lugar"` (sin `apellido`) y opcionalmen
 
 > El `password` debe tener al menos 8 caracteres y el `username` al menos 3. `username` y `mail` no se pueden repetir.
 >
-> Un **admin no puede registrarse** desde la API (por seguridad): se crea directamente en la base de datos.
+> Un **admin no puede registrarse** desde la API (por seguridad): se crea con el script `npm run crear-admin` (ver sección 6).
+>
+> Los usuarios dados de baja no aparecen en el listado ni se pueden consultar por ID (`404`).
 
 ### 👥 Equipos — `/api/equipos`
 
 | Método | Ruta | Qué hace | Requisitos previos |
 |---|---|---|---|
-| `POST` | `/crear` | Crea un equipo con nombre, tamaño, integrantes y capitán | 🔒 Logueado |
+| `POST` | `/crear` | Crea un equipo con nombre, tamaño e integrantes. Quien lo crea queda como **capitán** | 🔒 Logueado como **jugador** |
 | `GET` | `/` | Lista todos los equipos activos | Ninguno |
-| `GET` | `/:id` | Muestra un equipo | Ninguno |
+| `GET` | `/:id` | Muestra un equipo (si fue dado de baja, `404`) | Ninguno |
 | `PUT` | `/:id` | Modifica el `nombre` y/o `jugadores_por_equipo` del equipo | 🔒 Logueado como **capitán** del equipo o **admin** |
 | `DELETE` | `/:id` | Da de baja (lógica) el equipo | 🔒 Logueado como **capitán** o **admin** |
-| `POST` | `/:id/agregar-jugador` | Suma un jugador al equipo (body: `{ "jugadorId": "..." }`) | 🔒 Logueado como **capitán** o **admin**; el equipo no puede estar completo |
+| `POST` | `/:id/agregar-jugador` | Suma un jugador al equipo (body: `{ "jugadorId": "..." }`) | 🔒 Logueado como **capitán** o **admin**; el equipo no puede estar completo y el agregado tiene que ser un **jugador** activo |
 | `DELETE` | `/:id/quitar-jugador/:jugadorId` | Quita un jugador del equipo (el capitán no se puede quitar) | 🔒 Logueado como **capitán** o **admin** |
 
 Body de ejemplo para crear un equipo:
@@ -276,25 +292,24 @@ Body de ejemplo para crear un equipo:
 {
   "nombre": "Los Pibes FC",
   "jugadores_por_equipo": 5,
-  "integrantes": ["<id de jugador>"],
-  "capitan": "<id de jugador>"
+  "integrantes": ["<id del jugador logueado>", "<id de otro jugador>"]
 }
 ```
 
-> `jugadores_por_equipo` puede ser **5, 7, 9 u 11**. El capitán tiene que estar entre los integrantes, y no puede haber más integrantes que `jugadores_por_equipo`.
+> `jugadores_por_equipo` puede ser **5, 7, 9 u 11**. El capitán es siempre el jugador logueado (si se manda `capitan` en el body, se ignora), así que su ID tiene que estar entre los `integrantes`. Todos los integrantes tienen que ser jugadores existentes y activos, sin repetidos, y no puede haber más que `jugadores_por_equipo`.
 
 ### ⚽ Partidos — `/api/partidos`
 
 | Método | Ruta | Qué hace | Requisitos previos |
 |---|---|---|---|
-| `POST` | `/crear` | Crea un partido en estado `pendiente_aprobacion` y le avisa al Lugar con un mensaje | 🔒 Logueado; tiene que existir el usuario **Lugar** |
+| `POST` | `/crear` | Crea un partido en estado `pendiente_aprobacion` y le avisa al Lugar con un mensaje | 🔒 Logueado como **jugador**; `lugar` tiene que ser un usuario **Lugar** activo |
 | `GET` | `/` | Lista todos los partidos (excepto los eliminados) | Ninguno |
-| `GET` | `/:id` | Muestra un partido | Ninguno |
+| `GET` | `/:id` | Muestra un partido (si fue eliminado, `404`) | Ninguno |
 | `PUT` | `/:id` | Modifica `fecha_horario`, `lugar`, `jugadores_por_equipo` y/o `accesibilidad` | 🔒 Logueado como **creador** del partido o **admin**; el partido debe estar `pendiente_aprobacion` o `confirmado` |
 | `DELETE` | `/:id` | Da de baja (lógica) el partido y avisa a todos los jugadores anotados | 🔒 Logueado como **creador** o **admin** |
-| `POST` | `/:id/aprobar` | El Lugar confirma el partido (`pendiente_aprobacion` → `confirmado`) y se le avisa al creador | 🔒 Logueado como **lugar**; el partido debe estar `pendiente_aprobacion` |
-| `POST` | `/:id/rechazar` | El Lugar rechaza el partido (`pendiente_aprobacion` → `eliminado`) y se le avisa al creador | 🔒 Logueado como **lugar**; el partido debe estar `pendiente_aprobacion` |
-| `POST` | `/:id/unirse` | Anota al usuario logueado en el equipo 1 o 2 (body: `{ "equipo": 1 }`) y se le avisa al creador | 🔒 Logueado; el partido debe estar **confirmado**, con lugar en ese equipo, y el usuario no debe estar ya anotado |
+| `POST` | `/:id/aprobar` | El Lugar confirma el partido (`pendiente_aprobacion` → `confirmado`) y se le avisa al creador | 🔒 Logueado como **el lugar del partido**; el partido debe estar `pendiente_aprobacion` |
+| `POST` | `/:id/rechazar` | El Lugar rechaza el partido (`pendiente_aprobacion` → `eliminado`) y se le avisa al creador | 🔒 Logueado como **el lugar del partido**; el partido debe estar `pendiente_aprobacion` |
+| `POST` | `/:id/unirse` | Anota al usuario logueado en el equipo 1 o 2 (body: `{ "equipo": 1 }`) y se le avisa al creador | 🔒 Logueado como **jugador**; el partido debe estar **confirmado**, con lugar en ese equipo, y el usuario no debe estar ya anotado. Si es **privado**, solo puede anotarse su creador |
 | `POST` | `/:id/bajarse` | Saca al usuario logueado del partido | 🔒 Logueado; estar anotado en el partido |
 
 Body de ejemplo para crear un partido:
@@ -308,7 +323,11 @@ Body de ejemplo para crear un partido:
 }
 ```
 
-> La `fecha_horario` tiene que ser una fecha **futura**. `accesibilidad` puede ser `publico` (por defecto) o `privado`.
+> La `fecha_horario` tiene que ser una fecha **futura**. `accesibilidad` puede ser `publico` (por defecto) o `privado`. Solo se toman esos cuatro campos: cualquier otro (`estado`, `jugadores_equipo1/2`, `votos_mvp`, etc.) se ignora, y el partido siempre nace `pendiente_aprobacion` y vacío.
+>
+> **Partidos privados:** el sistema de invitaciones todavía no está implementado, así que por ahora a un partido privado solo puede anotarse su creador.
+>
+> **Cupos:** la inscripción se guarda con una única operación condicional en MongoDB, así que si dos jugadores intentan ocupar el último lugar al mismo tiempo, solo uno entra y el otro recibe `409`.
 
 **Ciclo de vida de un partido:**
 
@@ -325,6 +344,8 @@ Cualquier estado ──(baja lógica)──▶ eliminado
 ### ✉️ Mensajería — `/api/mensajes`
 
 Los mensajes **no se crean a mano**: el sistema los genera automáticamente cuando pasa algo relevante (se crea un partido → aviso al Lugar; el Lugar aprueba o rechaza → aviso al creador; alguien se une → aviso al creador; se elimina un partido → aviso a los jugadores anotados).
+
+> El aviso se crea **después** de guardar la operación principal. Si el aviso falla, la operación igual responde OK (porque ya quedó hecha) y el error queda registrado en la consola del servidor.
 
 | Método | Ruta | Qué hace | Requisitos previos |
 |---|---|---|---|

@@ -65,8 +65,35 @@ Mensajería existe para notificar a los jugadores sobre ciertos eventos, princip
 
 ==============================================================================================
 
+Alcance implementado (backend, a diciembre 2026):
+La lista de casos de uso de arriba es la propuesta completa. No todo está implementado; esto es
+lo que la API hace hoy (el detalle de cada endpoint está en el README):
+
+    Implementado:
+        - Registro (jugador / lugar), login con JWT, ver perfiles, modificar perfil propio (1.a, 1.j, 1.j.I)
+        - Crear partidos (solo jugadores); modificarlos y eliminarlos (baja lógica) el creador o un admin (1.b, 1.f, 1.f.I)
+        - Crear equipos (quien lo crea es el capitán), agregar/quitar integrantes, modificar y dar de baja (1.c)
+        - Unirse a un partido público de forma individual, y bajarse (1.e solo individual, 1.g sin reasignar titularidad)
+        - El Lugar aprueba o rechaza los partidos de SU cancha (1.k)
+        - Admin: listar usuarios y dar de baja usuarios, equipos, partidos y mensajes (1.p)
+        - Mensajería automática: aviso al Lugar al crear un partido, al creador al aprobar/rechazar
+          y cuando alguien se une, y a los jugadores anotados cuando se elimina el partido (4, parcial)
+        - Primer admin: se crea con el script "npm run crear-admin" (no hay registro público de admins)
+
+    Pendiente / trabajo futuro (los campos existen en los modelos, pero no hay endpoints):
+        - Invitaciones a partidos y equipos, y aceptarlas/rechazarlas (1.d, 1.d.I). Mientras tanto, a un
+          partido privado solo puede anotarse su creador
+        - Inscribirse a un partido como equipo (1.e "como equipo", 3)
+        - Reasignar la titularidad cuando el creador se baja (1.g)
+        - Votar MVP y finalizar partidos (1.h, estados "finalizado" y "cancelado")
+        - Actualizar historial y estadísticas de los jugadores post-partido (1.i, 2)
+        - Que el Lugar cancele/modifique un partido confirmado (1.l)
+        - Admin: ver partidos pasados y enviar mensajes personalizados (1.m, 1.o)
+
+==============================================================================================
+
 Campos/parámetros:
-(nota: todos incluyen ID autoincremental y timestamps automáticos de creación/actualización,
+(nota: todos incluyen un _id (ObjectId generado por MongoDB, no autoincremental) y timestamps automáticos de creación/actualización,
 salvo que se indique lo contrario. El detalle campo por campo, con tipos de Mongoose y
 validaciones, vive en los archivos de src/models/ y en src/config/constantes.js)
 
@@ -124,7 +151,7 @@ validaciones, vive en los archivos de src/models/ y en src/config/constantes.js)
     - Jugadores por equipo (5, 7, 9 u 11 -- mismo campo/valores que en Partido, para poder
       validar que un equipo entre en el partido al que se quiere unir)
     - Integrantes (referencias a Usuario tipo "jugador")
-    - Capitan (referencia a Usuario, debe ser uno de los Integrantes)
+    - Capitan (referencia a Usuario: es quien crea el equipo, y debe ser uno de los Integrantes)
     - Estado: Activo o Eliminado (baja lógica)
 
 4) Mensajeria:

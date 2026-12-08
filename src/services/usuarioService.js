@@ -56,7 +56,7 @@ export const obtenerUsuarios = () => obtenerTodos(Usuario, { estado: ESTADOS_USU
 // usuario, se devuelve el perfil sin ese campo. No se puede resolver en el Schema con
 // select:false porque eso lo ocultaría también para el propio dueño.
 export const obtenerUsuarioPorId = async (id, solicitante) => {
-    const usuario = await obtenerPorId(Usuario, id);
+    const usuario = await obtenerPorId(Usuario, id, { estado: ESTADOS_USUARIO.ACTIVO });
 
     const puedeVerHistorial = solicitante?.id === id || solicitante?.tipo === TIPOS_USUARIO.ADMIN;
     if (puedeVerHistorial) return usuario;
@@ -84,3 +84,27 @@ export const modificarUsuario = async (id, datos = {}) => {
 
 export const eliminarUsuario = (id) => eliminar(Usuario, id, ESTADOS_USUARIO.ACTIVO, ESTADOS_USUARIO.ELIMINADO);
 
+// --- Validación de referencias (las usan los services de Equipo y Partido) ---
+// Que un ID tenga formato de ObjectId no garantiza que exista ni que sea del tipo correcto:
+// sin esto se podía armar un equipo con IDs inventados o un partido cuyo "lugar" fuera un Jugador.
+
+// Lugar.findOne / Jugador.countDocuments ya filtran por tipo solos (son modelos discriminator).
+export const verificarLugarActivo = async (lugarId) => {
+    if (!mongoose.isValidObjectId(lugarId)) throw crearError('"lugar" debe ser un ID válido', 400);
+    const lugar = await Lugar.findOne({ _id: lugarId, estado: ESTADOS_USUARIO.ACTIVO });
+    if (!lugar) throw crearError('El lugar indicado no existe, no está activo o no es un Lugar', 400);
+};
+
+export const verificarJugadoresActivos = async (ids) => {
+    if (!ids.every((id) => mongoose.isValidObjectId(id))) {
+        throw crearError('Hay IDs de jugador inválidos', 400);
+    }
+    // Set descarta repetidos: si el tamaño cambia, vino el mismo jugador más de una vez
+    if (new Set(ids.map(String)).size !== ids.length) {
+        throw crearError('Hay jugadores repetidos', 400);
+    }
+    const cantidad = await Jugador.countDocuments({ _id: { $in: ids }, estado: ESTADOS_USUARIO.ACTIVO });
+    if (cantidad !== ids.length) {
+        throw crearError('Todos los jugadores deben existir, estar activos y ser de tipo Jugador', 400);
+    }
+};

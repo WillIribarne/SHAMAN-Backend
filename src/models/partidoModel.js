@@ -44,8 +44,9 @@ const partidoSchema = new Schema(
     // Referencias a Usuario (tipo "jugador"), no objetos embebidos. Al popular para mostrar
     // en pantalla, pedir solo campos públicos (nunca "password", que ya viene excluida por
     // select:false; excluir también "historial" a mano en la query).
-    // Cupo (longitud <= jugadores_por_equipo) se valida en el service con una operación
-    // atómica, para evitar que dos jugadores ocupen el mismo último lugar en simultáneo.
+    // Cupo (longitud <= jugadores_por_equipo): unirseAlPartido agrega al jugador con un único
+    // findOneAndUpdate condicional ($expr + $size), así dos jugadores no pueden ocupar el mismo
+    // último lugar en simultáneo. Solo jugadores (verificarJugador en la ruta).
     jugadores_equipo1: [{ type: Schema.Types.ObjectId, ref: 'Usuario' }],
     jugadores_equipo2: [{ type: Schema.Types.ObjectId, ref: 'Usuario' }],
     // Si el creador se baja del partido, la titularidad se reasigna a elección entre los

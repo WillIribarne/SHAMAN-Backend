@@ -1,10 +1,10 @@
 import { Router } from 'express'; // trae solo Router de adentro de Express
 import { crearEquipo, obtenerEquipos, obtenerEquipoPorId, modificarEquipo, eliminarEquipo, agregarJugadorAlEquipo, eliminarJugadorDelEquipo } from '../controllers/equipoController.js';
-import { verificarToken, verificarPropioUsuarioOAdmin, verificarCapitanOAdmin } from '../middlewares/authMiddleware.js';
+import { verificarToken, verificarJugador, verificarCapitanOAdmin } from '../middlewares/authMiddleware.js';
 
 const router = Router();
 
-router.post('/crear', verificarToken, crearEquipo);
+router.post('/crear', verificarToken, verificarJugador, crearEquipo);
 
 router.post('/:id/agregar-jugador', verificarToken, verificarCapitanOAdmin, agregarJugadorAlEquipo);
 

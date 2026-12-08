@@ -1,14 +1,17 @@
 import mongoose from 'mongoose';
 import { Partido } from '../models/partidoModel.js';
-import { ESTADOS_PARTIDO, TIPOS_MENSAJE } from '../config/constantes.js';
+import { ESTADOS_PARTIDO, TIPOS_MENSAJE, ACCESIBILIDAD_PARTIDO } from '../config/constantes.js';
 import { crearError } from '../utils/crearError.js';
 import { quitarUndefined } from '../utils/quitarUndefined.js';
 import { obtenerTodos, obtenerPorId } from '../utils/globalService.js';
 import { crearMensajeAutomatico } from './mensajeService.js';
+import { verificarLugarActivo } from './usuarioService.js';
 
-// Los partidos dados de baja lógica no se listan
-export const obtenerPartidos = () => obtenerTodos(Partido, { estado: { $ne: ESTADOS_PARTIDO.ELIMINADO } });
-export const obtenerPartidoPorId = (id) => obtenerPorId(Partido, id);
+// Los partidos dados de baja lógica no se listan ni se pueden consultar por ID
+const NO_ELIMINADO = { estado: { $ne: ESTADOS_PARTIDO.ELIMINADO } };
+
+export const obtenerPartidos = () => obtenerTodos(Partido, NO_ELIMINADO);
+export const obtenerPartidoPorId = (id) => obtenerPorId(Partido, id, NO_ELIMINADO);
 
 // Estados en los que un partido todavía se puede editar
 const ESTADOS_EDITABLES = [ESTADOS_PARTIDO.PENDIENTE_APROBACION, ESTADOS_PARTIDO.CONFIRMADO];
@@ -33,13 +36,29 @@ export const modificarPartido = async (id, datos = {}) => {
         throw crearError(`Ya hay ${cantidadMaxAnotados} jugadores anotados en un equipo, no se puede achicar a ${jugadores_por_equipo}`, 400);
     }
 
+    // Si cambia el lugar, el nuevo tiene que ser un Lugar real y activo
+    if (lugar !== undefined) await verificarLugarActivo(lugar);
+
     // Solo se cambia lo que vino en el body (los campos que no vinieron quedan como estaban)
     partido.set(quitarUndefined({ fecha_horario, lugar, jugadores_por_equipo, accesibilidad }));
     return partido.save(); // save() corre las validaciones (fecha futura, enums, etc.)
 };
 
-export const crearPartido = async (datos, creadorId) => {
-    const partido = await Partido.create({ ...datos, creador: creadorId });
+// Mismo criterio que modificarPartido: se toman SOLO los campos de organización del body.
+// Cualquier otro campo (estado, jugadores_equipo1/2, votos_mvp, creador...) se ignora: el
+// partido siempre nace "pendiente_aprobacion", sin jugadores ni votos (defaults del Schema).
+export const crearPartido = async (datos = {}, creadorId) => {
+    const { fecha_horario, lugar, jugadores_por_equipo, accesibilidad } = datos;
+
+    await verificarLugarActivo(lugar);
+
+    const partido = await Partido.create({
+        fecha_horario,
+        lugar,
+        jugadores_por_equipo,
+        accesibilidad,
+        creador: creadorId,
+    });
 
     await crearMensajeAutomatico({
         tipo: TIPOS_MENSAJE.INVITACION_ENCUENTRO,
@@ -55,16 +74,16 @@ export const crearPartido = async (datos, creadorId) => {
 
 export const eliminarPartido = async (id, usuarioId) => {
     if (!mongoose.isValidObjectId(id)) throw crearError('ID inválido', 400);
-    const partido = await Partido.findByIdAndUpdate(
-        id,
+    const partido = await Partido.findOneAndUpdate(
+        { _id: id, ...NO_ELIMINADO },
         { estado: ESTADOS_PARTIDO.ELIMINADO },
         { returnDocument: 'after' }
     );
-    if (!partido) throw crearError('Partido no encontrado', 404);
+    if (!partido) throw crearError('Partido no encontrado o ya eliminado', 404);
 
     // avisamos a todos los jugadores de ambos equipos
     const todosLosJugadores = [...partido.jugadores_equipo1, ...partido.jugadores_equipo2];
-    
+
     await Promise.all(todosLosJugadores.map(jugadorId =>
         crearMensajeAutomatico({
             tipo: TIPOS_MENSAJE.CANCELACION_ENCUENTRO,
@@ -82,11 +101,18 @@ export const eliminarPartido = async (id, usuarioId) => {
 export const unirseAlPartido = async (partidoId, jugadorId, numeroEquipo) => {
     if (!mongoose.isValidObjectId(partidoId)) throw crearError('ID inválido', 400);
 
-    const partido = await Partido.findById(partidoId);
+    const partido = await Partido.findOne({ _id: partidoId, ...NO_ELIMINADO });
     if (!partido) throw crearError('Partido no encontrado', 404);
 
     if (partido.estado !== ESTADOS_PARTIDO.CONFIRMADO) {
         throw crearError('El partido no está confirmado', 400);
+    }
+
+    // Las invitaciones todavía no están implementadas: por ahora a un partido privado solo
+    // puede anotarse su creador. Conocer el ID no alcanza para entrar.
+    const esPrivado = partido.accesibilidad === ACCESIBILIDAD_PARTIDO.PRIVADO;
+    if (esPrivado && partido.creador.toString() !== jugadorId) {
+        throw crearError('El partido es privado: solo se puede entrar por invitación', 403);
     }
 
     // Antes cualquier valor distinto de 1 (incluso "1" como texto, o nada) caía en el equipo 2
@@ -108,25 +134,42 @@ export const unirseAlPartido = async (partidoId, jugadorId, numeroEquipo) => {
         throw crearError('El equipo está completo', 400);
     }
 
-    partido[equipo].push(jugadorId);
-    await partido.save();
+    // Los controles de arriba dan mensajes claros, pero entre la lectura y la escritura otro
+    // jugador podría ocupar el último lugar. Por eso la escritura es UNA sola operación
+    // condicional: MongoDB solo agrega al jugador si, en ese mismo instante, el partido sigue
+    // confirmado, el jugador no está en ningún equipo y hay cupo ($expr compara el largo del
+    // array con jugadores_por_equipo). Si alguna condición dejó de cumplirse, no modifica nada.
+    const actualizado = await Partido.findOneAndUpdate(
+        {
+            _id: partidoId,
+            estado: ESTADOS_PARTIDO.CONFIRMADO,
+            jugadores_equipo1: { $ne: jugadorId },
+            jugadores_equipo2: { $ne: jugadorId },
+            $expr: { $lt: [{ $size: `$${equipo}` }, '$jugadores_por_equipo'] },
+        },
+        { $push: { [equipo]: jugadorId } },
+        { returnDocument: 'after' }
+    );
+    if (!actualizado) {
+        throw crearError('No se pudo anotar: el equipo se completó o ya estás anotado', 409);
+    }
 
     await crearMensajeAutomatico({
         tipo: TIPOS_MENSAJE.MODIFICACION_ENCUENTRO,
         emisor: jugadorId,
-        receptor: partido.creador,
-        id_referencia: partido._id,
+        receptor: actualizado.creador,
+        id_referencia: actualizado._id,
         id_referencia_tipo: 'Partido',
-        contenido: `Un jugador se unió a tu partido del ${partido.fecha_horario.toLocaleDateString()}.`
+        contenido: `Un jugador se unió a tu partido del ${actualizado.fecha_horario.toLocaleDateString()}.`
     });
 
-    return partido;
+    return actualizado;
 };
 
 export const bajarsedelPartido = async (partidoId, jugadorId) => {
     if (!mongoose.isValidObjectId(partidoId)) throw crearError('ID inválido', 400);
 
-    const partido = await Partido.findById(partidoId);
+    const partido = await Partido.findOne({ _id: partidoId, ...NO_ELIMINADO });
     if (!partido) throw crearError('Partido no encontrado', 404);
 
     const enEquipo1 = partido.jugadores_equipo1.some(j => j.toString() === jugadorId);
@@ -143,14 +186,17 @@ export const bajarsedelPartido = async (partidoId, jugadorId) => {
     return partido.save();
 };
 
+// El filtro incluye "lugar: lugarId": un Lugar solo puede aprobar/rechazar partidos de SU
+// cancha. Como el control va dentro de la misma operación que cambia el estado, no hay una
+// consulta previa que deje una ventana entre "verificar" y "modificar".
 export const aprobarPartido = async (id, lugarId) => {
     if (!mongoose.isValidObjectId(id)) throw crearError('ID inválido', 400);
     const partido = await Partido.findOneAndUpdate(
-        { _id: id, estado: ESTADOS_PARTIDO.PENDIENTE_APROBACION },
+        { _id: id, lugar: lugarId, estado: ESTADOS_PARTIDO.PENDIENTE_APROBACION },
         { estado: ESTADOS_PARTIDO.CONFIRMADO },
         { returnDocument: 'after' }
     );
-    if (!partido) throw crearError('Partido no encontrado o no está pendiente', 404);
+    if (!partido) throw crearError('Partido no encontrado, no está pendiente o no es de tu lugar', 404);
 
     // mensaje automático al creador
     await crearMensajeAutomatico({
@@ -167,13 +213,13 @@ export const aprobarPartido = async (id, lugarId) => {
 export const rechazarPartido = async (id, lugarId) => {
     if (!mongoose.isValidObjectId(id)) throw crearError('ID inválido', 400);
     const partido = await Partido.findOneAndUpdate(
-        { _id: id, estado: ESTADOS_PARTIDO.PENDIENTE_APROBACION },
+        { _id: id, lugar: lugarId, estado: ESTADOS_PARTIDO.PENDIENTE_APROBACION },
         // Según el diseño, un pendiente rechazado por el Lugar pasa a "eliminado". "cancelado" queda
         // reservado para un partido ya confirmado que se da de baja antes de jugarse.
         { estado: ESTADOS_PARTIDO.ELIMINADO },
         { returnDocument: 'after' }
     );
-    if (!partido) throw crearError('Partido no encontrado o no está pendiente', 404);
+    if (!partido) throw crearError('Partido no encontrado, no está pendiente o no es de tu lugar', 404);
 
     await crearMensajeAutomatico({
         tipo: TIPOS_MENSAJE.CANCELACION_ENCUENTRO,

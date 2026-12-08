@@ -43,7 +43,16 @@ export const eliminarMensaje = async (id) => {
     return mensaje;
 };
 
-// Crear mensaje automático (se llama desde otros services)
+// Crear mensaje automático (se llama desde otros services, DESPUÉS de guardar el cambio principal).
+// El aviso es un efecto secundario: si falla, el partido ya quedó creado/aprobado/eliminado en la
+// base. Antes el error se propagaba y el cliente recibía un 500 aunque la operación SÍ se hubiera
+// hecho (y podía reintentar y duplicarla). Ahora el fallo se registra en consola y la operación
+// principal responde normalmente; el mensaje perdido no se reintenta (alcance del proyecto).
 export const crearMensajeAutomatico = async ({ tipo, emisor, receptor, id_referencia, id_referencia_tipo, contenido }) => {
-    return Mensajeria.create({ tipo, emisor, receptor, id_referencia, id_referencia_tipo, contenido });
+    try {
+        return await Mensajeria.create({ tipo, emisor, receptor, id_referencia, id_referencia_tipo, contenido });
+    } catch (error) {
+        console.error(`[mensajeria] No se pudo crear el aviso "${tipo}" para ${receptor}:`, error.message);
+        return null;
+    }
 };
