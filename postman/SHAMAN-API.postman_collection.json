@@ -147,6 +147,27 @@
           }
         },
         {
+          "name": "Obtener lugares",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/usuarios/lugares",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "usuarios",
+                "lugares"
+              ]
+            },
+            "description": "Público (sin token). Lugares (canchas) activos.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
           "name": "Obtener usuario por id",
           "request": {
             "method": "GET",
@@ -558,7 +579,7 @@
                 "{{idPartido}}"
               ]
             },
-            "description": "Solo creador o admin. Se puede cambiar `fecha_horario`, `lugar`, `jugadores_por_equipo` y `accesibilidad`.",
+            "description": "Solo creador o admin. Solo se puede cambiar `accesibilidad`: si se manda `fecha_horario`, `lugar` o `jugadores_por_equipo`, responde 400.",
             "auth": {
               "type": "inherit"
             },

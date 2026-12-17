@@ -52,6 +52,9 @@ export const loginUsuario = async ({ mail, username, password } = {}) => {
 
 export const obtenerUsuarios = () => obtenerTodos(Usuario, { estado: ESTADOS_USUARIO.ACTIVO });
 
+// Lugar es un discriminator: Lugar.find() ya trae solo los usuarios de tipo "lugar".
+export const obtenerLugares = () => obtenerTodos(Lugar, { estado: ESTADOS_USUARIO.ACTIVO });
+
 // "historial" es visible solo para el dueño del perfil (y para un admin). Si lo pide otro
 // usuario, se devuelve el perfil sin ese campo. No se puede resolver en el Schema con
 // select:false porque eso lo ocultaría también para el propio dueño.

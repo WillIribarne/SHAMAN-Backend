@@ -16,14 +16,19 @@ export const obtenerPartidoPorId = (id) => obtenerPorId(Partido, id, NO_ELIMINAD
 // Estados en los que un partido todavía se puede editar
 const ESTADOS_EDITABLES = [ESTADOS_PARTIDO.PENDIENTE_APROBACION, ESTADOS_PARTIDO.CONFIRMADO];
 
-// No usa el modificar() genérico (findByIdAndUpdate): ese no corre las validaciones del Schema
-// (se podía poner una fecha pasada) y deja cambiar cualquier campo (estado, creador, jugadores).
-// Acá solo se permiten los datos "de organización" del partido; el estado cambia por sus propios
-// endpoints (aprobar/rechazar/DELETE) y los jugadores con unirse/bajarse.
+// No usa el modificar() genérico (findByIdAndUpdate): ese deja cambiar cualquier campo
+// (estado, creador, jugadores). El estado cambia por sus propios endpoints (aprobar/rechazar/DELETE)
+// y los jugadores con unirse/bajarse.
+// Una vez creado el partido, solo se puede cambiar la accesibilidad. La fecha, el lugar y la
+// cantidad de jugadores son lo que el Lugar aprueba: si se pudieran cambiar, el partido quedaría
+// confirmado con datos que la cancha nunca aceptó. Para cambiarlos, se elimina y se crea otro.
 export const modificarPartido = async (id, datos = {}) => {
     if (!mongoose.isValidObjectId(id)) throw crearError('ID inválido', 400);
 
     const { fecha_horario, lugar, jugadores_por_equipo, accesibilidad } = datos;
+    if (fecha_horario !== undefined || lugar !== undefined || jugadores_por_equipo !== undefined) {
+        throw crearError('La fecha, el lugar y la cantidad de jugadores no se pueden modificar: para cambiarlos, eliminá el partido y creá otro', 400);
+    }
 
     const partido = await Partido.findById(id);
     if (!partido) throw crearError('Partido no encontrado', 404);
@@ -31,17 +36,9 @@ export const modificarPartido = async (id, datos = {}) => {
         throw crearError(`No se puede modificar un partido en estado "${partido.estado}"`, 400);
     }
 
-    const cantidadMaxAnotados = Math.max(partido.jugadores_equipo1.length, partido.jugadores_equipo2.length);
-    if (jugadores_por_equipo !== undefined && cantidadMaxAnotados > jugadores_por_equipo) {
-        throw crearError(`Ya hay ${cantidadMaxAnotados} jugadores anotados en un equipo, no se puede achicar a ${jugadores_por_equipo}`, 400);
-    }
-
-    // Si cambia el lugar, el nuevo tiene que ser un Lugar real y activo
-    if (lugar !== undefined) await verificarLugarActivo(lugar);
-
-    // Solo se cambia lo que vino en el body (los campos que no vinieron quedan como estaban)
-    partido.set(quitarUndefined({ fecha_horario, lugar, jugadores_por_equipo, accesibilidad }));
-    return partido.save(); // save() corre las validaciones (fecha futura, enums, etc.)
+    // Si no vino la accesibilidad, el partido queda como estaba
+    partido.set(quitarUndefined({ accesibilidad }));
+    return partido.save(); // save() corre las validaciones (el enum de accesibilidad)
 };
 
 // Mismo criterio que modificarPartido: se toman SOLO los campos de organización del body.

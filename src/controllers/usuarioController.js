@@ -25,6 +25,10 @@ export const obtenerUsuarios = manejarRuta(
     () => usuarioService.obtenerUsuarios()
 );
 
+export const obtenerLugares = manejarRuta(
+    () => usuarioService.obtenerLugares()
+);
+
 export const obtenerUsuarioPorId = manejarRuta(
     (req) => usuarioService.obtenerUsuarioPorId(req.params.id, req.user)
 );

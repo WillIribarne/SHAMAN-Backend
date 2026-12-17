@@ -244,6 +244,7 @@ Códigos de error usados: `400` datos inválidos · `401` sin token, token invá
 | `POST` | `/registro` | Registra un usuario nuevo de tipo `jugador` o `lugar` | Ninguno |
 | `POST` | `/login` | Inicia sesión con `mail` **o** `username` + `password`. Devuelve el token y los datos del usuario | Estar registrado |
 | `GET` | `/` | Lista todos los usuarios activos | 🔒 Logueado como **admin** |
+| `GET` | `/lugares` | Lista los lugares (canchas) activos | Ninguno |
 | `GET` | `/:id` | Muestra el perfil de un usuario. El `historial` solo lo ve el dueño del perfil o un admin | 🔒 Logueado |
 | `PUT` | `/:id` | Modifica los datos del perfil (no permite cambiar `tipo`, `estado`, estadísticas, historial ni equipos) | 🔒 Logueado como **el mismo usuario** o **admin** |
 | `DELETE` | `/:id` | Da de baja (lógica) a un usuario; ya no puede iniciar sesión | 🔒 Logueado como **admin** |
@@ -305,7 +306,7 @@ Body de ejemplo para crear un equipo:
 | `POST` | `/crear` | Crea un partido en estado `pendiente_aprobacion` y le avisa al Lugar con un mensaje | 🔒 Logueado como **jugador**; `lugar` tiene que ser un usuario **Lugar** activo |
 | `GET` | `/` | Lista todos los partidos (excepto los eliminados) | Ninguno |
 | `GET` | `/:id` | Muestra un partido (si fue eliminado, `404`) | Ninguno |
-| `PUT` | `/:id` | Modifica `fecha_horario`, `lugar`, `jugadores_por_equipo` y/o `accesibilidad` | 🔒 Logueado como **creador** del partido o **admin**; el partido debe estar `pendiente_aprobacion` o `confirmado` |
+| `PUT` | `/:id` | Modifica la `accesibilidad` (`publico`/`privado`). La fecha, el lugar y la cantidad de jugadores no se pueden cambiar (son lo que aprobó el Lugar): si vienen en el body, responde `400` | 🔒 Logueado como **creador** del partido o **admin**; el partido debe estar `pendiente_aprobacion` o `confirmado` |
 | `DELETE` | `/:id` | Da de baja (lógica) el partido y avisa a todos los jugadores anotados | 🔒 Logueado como **creador** o **admin** |
 | `POST` | `/:id/aprobar` | El Lugar confirma el partido (`pendiente_aprobacion` → `confirmado`) y se le avisa al creador | 🔒 Logueado como **el lugar del partido**; el partido debe estar `pendiente_aprobacion` |
 | `POST` | `/:id/rechazar` | El Lugar rechaza el partido (`pendiente_aprobacion` → `eliminado`) y se le avisa al creador | 🔒 Logueado como **el lugar del partido**; el partido debe estar `pendiente_aprobacion` |
